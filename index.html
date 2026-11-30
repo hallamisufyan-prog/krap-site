@@ -1123,7 +1123,7 @@ const POI_IC={tram:"🚋",gare:"🚉",place:"📍",park:"🌳"};
 let wview={dx:0,dy:0,ext:1200}, kview={dx:0,dy:0,ext:820}, dragAt=0;
 const WEXT_MIN=260, WEXT_MAX=4800;
 const freeMap=()=>screen==="walk"||screen==="parked", fv=()=>screen==="parked"?kview:wview;
-function clampW(){ const v=fv(), L=screen==="parked"?2600:REACH+300; v.ext=Math.max(WEXT_MIN,Math.min(WEXT_MAX,v.ext)); v.dx=Math.max(-L,Math.min(L,v.dx)); v.dy=Math.max(-L,Math.min(L,v.dy)); }
+function clampW(){ const v=fv(), L=screen==="parked"?2600:reach()+300; v.ext=Math.max(WEXT_MIN,Math.min(screen==="walk"&&gpsMode()?1600:WEXT_MAX,v.ext)); /* avec le vrai GPS, la carte piéton reste autour de soi */ v.dx=Math.max(-L,Math.min(L,v.dx)); v.dy=Math.max(-L,Math.min(L,v.dy)); }
 function wzoom(f){ fv().ext*=f; clampW(); draw(); }
 function draw(){
   let cx,cy,ext,rot=0;
@@ -1212,7 +1212,8 @@ function draw(){
       s("g",{transform:`translate(${z.x+z.w/2} ${z.y+z.h/2}) ${up} scale(${k})`},s("text",{y:4,"text-anchor":"middle","font-size":11,"font-weight":"900",fill:"var(--paid)","font-family":"Nunito, sans-serif"},"P privé clients")));
   }
   if(screen==="walk"){
-    g.append(s("circle",{cx:walker.x,cy:walker.y,r:REACH,fill:"var(--free)","fill-opacity":.07,stroke:"var(--free)","stroke-width":2*k,"stroke-dasharray":`${6*k} ${6*k}`}));
+    if(gps.state==="on"&&gps.acc>25) g.append(s("circle",{cx:walker.x,cy:walker.y,r:Math.min(gps.acc,300),fill:"var(--free)","fill-opacity":.12}));   // marge d'erreur du GPS
+    g.append(s("circle",{cx:walker.x,cy:walker.y,r:reach(),fill:"var(--free)","fill-opacity":.07,stroke:"var(--free)","stroke-width":2*k,"stroke-dasharray":`${6*k} ${6*k}`}));
     for(const sp of walkSpots()){
       const mine=me&&sp.reporter===me, col=mine?"var(--accent)":sp.kind==="free"?"var(--free)":"var(--paid)";
       g.append(s("g",{transform:`translate(${sp.x} ${sp.y}) ${up} scale(${k})`},
@@ -1353,8 +1354,27 @@ function viewBrowse(){
 
 /* ================= Mode piéton ================= */
 const REACH_REAL=120;         // version finale : on ne peut signaler qu'autour de soi (rayon en m), pour limiter la triche
-const REACH=REACH_REAL+2000;  // DÉMO UNIQUEMENT (demande du 18/11/2026) : +2 km pour pouvoir signaler partout sans GPS réel. À remettre à REACH_REAL avec le vrai GPS.
-const REACH_TXT=REACH>=1000?(REACH/1000).toLocaleString("fr-FR",{maximumFractionDigits:1})+" km":REACH+" m";
+const REACH_DEMO=REACH_REAL+2000;  // DÉMO UNIQUEMENT (demande du 18/11/2026) : +2 km pour pouvoir signaler partout quand la position est simulée.
+/* ================= GPS réel =================
+   Il n'est possible que sur le site hébergé hors de Claude (dans l'artifact, la page hôte l'interdit) : GPS_ALLOWED le détecte.
+   Mode piéton : la position suit le téléphone, on ne signale qu'à REACH_REAL mètres de soi, et « Me déplacer » disparaît.
+   Si le GPS est refusé ou absent, on retombe sur la position simulée (et la portée de démo). « ?sim » dans l'adresse force la simulation.
+   La position n'est jamais enregistrée ni envoyée : elle sert seulement à l'affichage. */
+const GPS_ALLOWED=(()=>{ try{ if(!("geolocation" in navigator)||/[?&]sim\b/.test(location.search)) return false; const fp=document.featurePolicy||document.permissionsPolicy; return !(fp&&fp.allowsFeature&&!fp.allowsFeature("geolocation")); }catch(e){ return false; } })();
+let gps={state:"off",acc:null,inZone:true,watch:null,pin:false};   // state : off | wait (on cherche) | on | denied (refusé → simulation)
+const gpsMode=()=>GPS_ALLOWED&&gps.state!=="denied";   // la vraie position commande (ou va commander) le mode piéton
+const reach=()=>gpsMode()?REACH_REAL:REACH_DEMO;
+const reachTxt=()=>{ const r=reach(); return r>=1000?(r/1000).toLocaleString("fr-FR",{maximumFractionDigits:1})+" km":r+" m"; };
+function gpsPos(pos){ const c=pos.coords, x=80614.58*(c.longitude-3.868), y=-110574*(c.latitude-43.59875), was=gps.state, wasZone=gps.inZone, wasFar=(gps.acc||0)>50;
+  gps.state="on"; gps.acc=c.accuracy; gps.inZone=!ZONE||inPoly(ZONE,x,y);
+  if(gps.pin&&homePos&&Math.hypot(x-homePos.x,y-homePos.y)<90) walker={...homePos}; else { gps.pin=false; walker={x,y}; }   // « chez moi » : on reste calé sur la fenêtre tant qu'on ne s'éloigne pas
+  if(screen!=="walk") return;
+  if(was!=="on"){ wview={dx:0,dy:0,ext:720}; }
+  if(was!=="on"||wasZone!==gps.inZone||wasFar!==(gps.acc>50)) renderUI(); draw(); }
+function gpsErr(e){ if(e&&e.code===1){ gps.state="denied"; gpsStop(); if(screen==="walk") render(); } }   // autres erreurs (pas de signal) : on continue d'attendre
+function gpsStart(){ if(!GPS_ALLOWED||gps.state==="denied"||gps.watch!=null) return; if(gps.state==="off") gps.state="wait";
+  try{ gps.watch=navigator.geolocation.watchPosition(gpsPos,gpsErr,{enableHighAccuracy:true,maximumAge:4000,timeout:30000}); }catch(e){ gps.state="denied"; } }
+function gpsStop(){ if(gps.watch!=null){ try{ navigator.geolocation.clearWatch(gps.watch); }catch(e){} gps.watch=null; } }
 const HOURLY_MAX=10, DAILY_REPORTS=30, BAD_MAX=3;   // anti-spam : 10 par heure, 30 par jour ; suspendu 24 h après 3 places déjà prises
 const badReports=()=>myReports().filter(sp=>sp.status==="taken"&&!sp.takenVia&&Date.now()-(sp.takenAt||0)<86400000).length;   // seules les places trouvées prises par un CONDUCTEUR comptent ; un retrait honnête ne pénalise pas
 /* Retirer une place : le piéton qui l'a signalée (erreur, ou quelqu'un s'y est garé), un autre piéton qui la voit prise,
@@ -1369,7 +1389,9 @@ let wdraft=null, wtab="report", moving=false;
    (utile aussi plus tard avec un vrai GPS, imprécis à l'intérieur des immeubles). */
 let homePos=null; try{ const hp=JSON.parse(localStorage.getItem("krap.home")||"null"); if(hp&&isFinite(hp.x)) homePos=hp; }catch(e){}
 function setHome(){ homePos={x:walker.x,y:walker.y}; try{ localStorage.setItem("krap.home",JSON.stringify(homePos)); }catch(e){} toast("🏠 « Chez moi » enregistré."); renderUI(); }
-function goHome(){ if(!homePos) return; walker={...homePos}; try{ localStorage.setItem("krap.walker2",JSON.stringify(walker)); }catch(e){} moving=false; render(); }
+function goHome(){ if(!homePos) return;
+  if(gpsMode()){ if(gps.state!=="on"||dist(walker,homePos)>90){ toast("Vous semblez trop loin de chez vous."); return; } gps.pin=true; walker={...homePos}; render(); return; }   // vrai GPS : on se cale sur sa fenêtre, seulement si on est bien sur place
+  walker={...homePos}; try{ localStorage.setItem("krap.walker2",JSON.stringify(walker)); }catch(e){} moving=false; render(); }
 function homeRow(){
   if(!homePos) return h("button",{class:"go full ghost",type:"button",onclick:setHome},HOME(24)," C'est chez moi ici");
   if(dist(walker,homePos)<5) return h("div",{class:"homeok"},h("span",{},HOME(22)," Vous êtes chez vous"),h("button",{class:"small",type:"button",onclick:setHome},"Déplacer ici"));
@@ -1399,16 +1421,18 @@ function startReport(){ wdraft={x:null,y:null,kind:"free",price:"",tags:[],photo
 map.addEventListener("click",e=>{
   if(screen!=="walk") return;
   if(performance.now()-dragAt<400) return;   // on vient de faire glisser la carte : ce n'est pas un toucher
+  if(gpsMode()&&gps.state!=="on"){ toast("Recherche de votre position…"); return; }
+  if(gpsMode()&&!gps.inZone){ toast("Vous êtes hors de la zone d'essai KRAP."); return; }
   const pt=map.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const p=pt.matrixTransform(map.getScreenCTM().inverse());
   if(moving){ walker={x:p.x,y:p.y}; try{ localStorage.setItem("krap.walker2",JSON.stringify(walker)); }catch(e){} moving=false; toast("Position mise à jour (simulation GPS)."); render(); return; }
   const dup=liveDup(p);   // toucher une place déjà signalée (avec ou sans brouillon en cours) propose de la confirmer
   if(dup&&(wdraft||wtab==="report")){
-    if(dist(p,walker)>REACH){ toast(`Trop loin de vous : on ne peut confirmer qu'une place à moins de ${REACH_TXT} de sa position.`); return; }
+    if(dist(p,walker)>reach()){ toast(`Trop loin de vous : on ne peut confirmer qu'une place à moins de ${reachTxt()} de sa position.`); return; }
     // la carte propose selon le cas : Libre / Prise, Prise seule (déjà confirmée), ou Retirer (votre place)
     wconfirm=dup.id; renderUI(); draw(); return; }
   if(!wdraft) return;
   const z=inPrivate(p.x,p.y); if(z){ toast(`${z.name} : parking privé réservé aux clients. Les signalements y sont désactivés.`,4200); return; }
-  if(dist(p,walker)>REACH){ toast(`Trop loin de vous : on ne peut signaler qu'une place à moins de ${REACH_TXT} de sa position.`); return; }
+  if(dist(p,walker)>reach()){ toast(`Trop loin de vous : on ne peut signaler qu'une place à moins de ${reachTxt()} de sa position.`); return; }
   if(pedOnly(p)){ toast("Zone piétonne : pas de place à signaler ici."); return; }
   if(!inZone(p)){ toast("Hors de la zone d'essai KRAP."); return; }
   const at=streetAt(p.x,p.y); if(at.d>40){ toast("Placez le repère au bord d'une rue."); return; }
@@ -1552,7 +1576,11 @@ function viewWalk(){
       h("label",{class:"go full ghost"+(photoLost?" hl":""),for:"wphotoG",role:"button"},GAL(24)," Choisir dans la galerie",
         h("input",{type:"file",id:"wphotoG",accept:"image/*",class:"hiddenfile",onchange:e=>{ const f=e.target.files[0]; if(!f) return; startReport(); handlePhoto(f); }})),
       h("button",{class:"go full ghost",type:"button",onclick:startReport},"Signaler sans photo"),
-      h("button",{class:"go full ghost",type:"button",onclick:()=>{moving=!moving;renderUI();}},moving?"Touchez la carte là où vous êtes…":[GPS(24)," Me déplacer (simulation GPS)"]),
+      !gpsMode()?h("button",{class:"go full ghost",type:"button",onclick:()=>{moving=!moving;renderUI();}},moving?"Touchez la carte là où vous êtes…":[GPS(24)," Me déplacer (simulation GPS)"])
+        :gps.state!=="on"?h("div",{class:"note"},GPS(18)," Recherche de votre position…")
+        :!gps.inZone?h("div",{class:"note"},"Vous êtes hors de la zone d'essai KRAP : pas de signalement possible ici.")
+        :gps.acc>50?h("div",{class:"note"},GPS(18),` Position imprécise (± ${Math.round(gps.acc)} m). Rapprochez-vous d'une fenêtre ou sortez.`):null,
+      GPS_ALLOWED&&gps.state==="denied"?h("div",{class:"note"},"Position refusée : autorisez-la dans les réglages du navigateur pour utiliser le GPS. En attendant, la position est simulée."):null,
       homeRow(),
       h("div",{class:"meta"},`${pend} signalement${pend>1?"s":""} en attente · ${won} repris par un conducteur`),
       badReports()?h("div",{class:"note"},`⚠️ ${badReports()} de vos places étaient déjà prises à l'arrivée d'un conducteur (24 dernières heures). À ${BAD_MAX}, vos signalements sont suspendus 24 h. Ne signalez que des places vraiment libres.`):null];
@@ -1564,7 +1592,7 @@ function viewWalk(){
         h("div",{style:"flex:1"},h("b",{},d.photo?"Photo ajoutée":[CAM(20)," Prendre la place en photo"]),h("div",{class:"meta"},d.photo?"Touchez pour la changer. Les conducteurs la verront.":"Elle montre la place et sa taille aux conducteurs.")),
         h("input",{type:"file",id:"wphoto",accept:"image/*",capture:"environment",onchange:e=>handlePhoto(e.target.files[0])})),
       blurPanel(d),
-      h("div",{class:"wstep"+(d.x!=null?" done":"")},h("span",{class:"wn"},"2"),h("div",{},h("b",{},"Où est la place ?"),h("div",{class:"meta"},d.x!=null?`${d.n} ${d.street} · touchez la carte pour corriger`:`Touchez la carte à l'endroit exact, à moins de ${REACH_TXT} de vous.`))),
+      h("div",{class:"wstep"+(d.x!=null?" done":"")},h("span",{class:"wn"},"2"),h("div",{},h("b",{},"Où est la place ?"),h("div",{class:"meta"},d.x!=null?`${d.n} ${d.street} · touchez la carte pour corriger`:`Touchez la carte à l'endroit exact, à moins de ${reachTxt()} de vous.`))),
       h("div",{class:"wstep"},h("span",{class:"wn"},"3"),h("div",{style:"flex:1;display:flex;flex-direction:column;gap:8px"},h("b",{},"Type de place"),
         h("div",{class:"seg2"},...[["free","Gratuite"],["paid","Payante"]].map(([v,l])=>h("button",{type:"button",class:d.kind===v?"on":"",onclick:()=>{d.kind=v;renderUI();}},l))),
         d.kind==="paid"?h("input",{type:"number",id:"wprice",class:"winput",min:"0",max:"20",step:"0.1",inputmode:"decimal",placeholder:"Tarif en €/h (facultatif)",value:d.price,oninput:e=>d.price=e.target.value}):null,
@@ -2380,6 +2408,7 @@ function viewSettings(){
       p("KRAP garde le minimum d'informations, uniquement pour faire fonctionner l'appli."),
       h("div",{class:"sec"},"Sur ce téléphone"),
       p("Vos réglages, la position « 🏠 Chez moi », l'endroit où votre voiture est garée et une copie de vos lotus. Ces informations ne quittent pas le téléphone."),
+      GPS_ALLOWED?p("Votre position GPS, en mode piéton : elle sert seulement à vous situer sur la carte. Elle n'est ni enregistrée, ni envoyée."):null,
       h("div",{class:"sec"},"Dans la base KRAP"),
       p("Vos lotus et leur historique, les places que vous signalez ou confirmez (position sur la carte, photo floutée, heure), et un identifiant anonyme. Jamais votre nom, votre adresse e-mail ni votre position GPS réelle."),
       h("div",{class:"sec"},"Envoyé à Claude (Anthropic)"),
@@ -2548,7 +2577,8 @@ function renderUI(){ applySat(); if(screen==="choose"){ const l=document.querySe
   try{ ui.replaceChildren(...(screen==="intro"?viewIntro():screen==="home"?viewHome():screen==="soon"?viewSoon():screen==="walk"?viewWalk():screen==="pro"?viewPro():screen==="ask"?viewAsk():screen==="browse"?viewBrowse():screen==="choose"?viewChoose():screen==="nav"?viewNav():screen==="points"?viewPoints():screen==="settings"?viewSettings():viewParked()).filter(Boolean)); }
   catch(e){ console.error(e); toast(`Oups, cet écran n'a pas pu s'afficher (${e&&e.message||e}). Réessayez ou revenez en arrière.`,6000); }   // jamais d'écran « figé » sans explication
 }
-function render(){ $("#stage").classList.toggle("dim",screen==="intro"||screen==="pro"||screen==="ask"||screen==="points"||screen==="settings"||screen==="home"||screen==="soon"); renderUI(); draw(); if(pendingParty.length&&screen!=="nav"&&screen!=="intro"){ const a=pendingParty; pendingParty=[]; setTimeout(()=>reprisesParty(a),500); } }
+function render(){ if(screen==="walk") gpsStart(); else gpsStop();   // le GPS ne tourne que lorsqu'on en a besoin (batterie)
+  $("#stage").classList.toggle("dim",screen==="intro"||screen==="pro"||screen==="ask"||screen==="points"||screen==="settings"||screen==="home"||screen==="soon"); renderUI(); draw(); if(pendingParty.length&&screen!=="nav"&&screen!=="intro"){ const a=pendingParty; pendingParty=[]; setTimeout(()=>reprisesParty(a),500); } }
 let rz; window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(draw,120);});
 setInterval(()=>{ if(screen==="choose") renderUI(); },30000);
 setInterval(()=>{ if(screen==="parked"&&leaving&&!document.activeElement?.matches?.("input")) renderUI(); },15000);
