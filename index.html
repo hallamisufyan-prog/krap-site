@@ -429,6 +429,10 @@ button.tile:hover,button.lbl:hover{filter:brightness(.97)}
 .grabzone{flex:none;display:flex;justify-content:center;padding:12px 0 10px;cursor:grab;touch-action:none}
 .grabzone .grab{margin:0;width:54px;height:6px}
 .satbtn{position:fixed;left:max(12px,env(safe-area-inset-left,0px));top:45%;z-index:11}
+/* iPhone (Safari) : pendant le guidage, la carte inclinée en 3D « passe devant » les boutons du bas et avale les touchers,
+   malgré le z-index. On isole la carte dans son propre plan et on avance en profondeur tout ce qui se touche (aucun effet visuel). */
+#stage{isolation:isolate;transform:translateZ(0)}
+.layer,.zoomcol,.fab,.satbtn,.ask,.pts-page,.toast,.repbanner,.lightbox,.osm,.flylotus{translate:0 0 2000px}
 .osm{position:fixed;right:max(6px,env(safe-area-inset-right,0px));bottom:calc(2px + env(safe-area-inset-bottom,0px));z-index:5;font-size:10px;font-weight:700;color:var(--muted);background:color-mix(in srgb,var(--surface) 80%,transparent);border-radius:6px;padding:1px 6px}
 .toast{position:fixed;left:50%;top:calc(150px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:12px 18px;border-radius:16px;z-index:60;font-weight:800;max-width:calc(100% - 32px);text-align:center;box-shadow:var(--shadow)}
 @media (prefers-reduced-motion:reduce){#tilt{transition:none}}
