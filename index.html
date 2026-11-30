@@ -1957,6 +1957,21 @@ function chooseDest(r){
 /* ================= Écran 2 : places suggérées ================= */
 function openPhoto(src,sp){ const lb=$("#lightbox"); lb.replaceChildren(h("figure",{},h("img",{src,alt:`Photo de la place ${sp.street}`}),h("figcaption",{},`${sp.n?sp.n+" ":""}${sp.street}${sp.by==="walker"?" · photo d'un piéton":""} · ${ageText(sp.reportedAt||spotTime(sp))} · touchez pour fermer`))); lb.hidden=false; }
 document.addEventListener("click",e=>{ if(e.target.closest&&e.target.closest("#lightbox")) $("#lightbox").hidden=true; });
+/* iPhone (Safari) : pendant le guidage, la carte est redessinée à chaque image ; Safari peut alors prendre un toucher pour un simple
+   « survol » et ne jamais envoyer le clic au bouton. Rattrapage : si un toucher bref sur un bouton n'est suivi d'aucun clic dans les
+   350 ms, on déclenche le clic nous-mêmes. Diagnostic : avec « ?diag » à la fin de l'adresse, une ligne en haut dit ce que le toucher a visé. */
+{ const DIAG=/[?&]diag\b/.test(location.search); let diagEl=null, t0=null, lastClick=0;
+  const desc=el=>!el?"rien":(el.tagName||"?").toLowerCase()+(el.id?"#"+el.id:"")+(typeof el.className==="string"&&el.className?"."+el.className.split(" ")[0]:"")+" « "+(el.textContent||"").trim().slice(0,18)+" »";
+  const diag=(t,add)=>{ if(!DIAG) return; if(!diagEl){ diagEl=h("div",{style:"position:fixed;left:4px;right:4px;top:4px;z-index:99;translate:0 0 2100px;background:#000;color:#0f0;font:12px monospace;padding:4px 6px;border-radius:6px;pointer-events:none;white-space:pre-wrap"}); document.body.append(diagEl); } diagEl.textContent=add?diagEl.textContent+"\n"+t:t; };
+  const btnOf=el=>el&&el.closest?el.closest("button,[role=button],label.go,a[href]"):null;
+  if(DIAG) diag("diagnostic actif : touchez un bouton");
+  document.addEventListener("click",e=>{ lastClick=performance.now(); if(e.isTrusted) diag("clic reçu : "+desc(e.target),true); },true);
+  document.addEventListener("touchstart",e=>{ if(e.touches.length!==1){ t0=null; return; } const t=e.touches[0]; t0={x:t.clientX,y:t.clientY,at:performance.now(),btn:btnOf(e.target),el:e.target}; },{capture:true,passive:true});
+  document.addEventListener("touchend",e=>{ const st=t0; t0=null; if(!st||e.changedTouches.length!==1) return; const t=e.changedTouches[0], at=performance.now();
+    diag("toucher sur : "+desc(st.el)+"\nsous le doigt : "+desc(document.elementFromPoint(t.clientX,t.clientY)));
+    if(!st.btn||st.btn.disabled||Math.hypot(t.clientX-st.x,t.clientY-st.y)>12||at-st.at>700) return;
+    setTimeout(()=>{ if(lastClick>=at||!st.btn.isConnected) return; diag("clic rattrapé : "+desc(st.btn),true); st.btn.click(); },350); },{capture:true,passive:true});
+}
 function concEl(sp){ const c=conc(concurrence(sp)); return h("span",{class:"conc"},h("i",{style:`background:${c.c}`}),c.t); }
 /* Défilement de la liste : la place qui passe au « niveau de lecture » (vers le haut de la liste) devient la place
    regardée ; sur la carte, une bulle avec les mètres apparaît à côté de son repère. */
