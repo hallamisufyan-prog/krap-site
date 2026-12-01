@@ -1368,9 +1368,29 @@ const reachTxt=()=>{ const r=reach(); return r>=1000?(r/1000).toLocaleString("fr
 function gpsPos(pos){ const c=pos.coords, x=80614.58*(c.longitude-3.868), y=-110574*(c.latitude-43.59875), was=gps.state, wasZone=gps.inZone, wasFar=(gps.acc||0)>50;
   gps.state="on"; gps.acc=c.accuracy; gps.inZone=!ZONE||inPoly(ZONE,x,y);
   if(gps.pin&&homePos&&Math.hypot(x-homePos.x,y-homePos.y)<90) walker={...homePos}; else { gps.pin=false; walker={x,y}; }   // « chez moi » : on reste calé sur la fenêtre tant qu'on ne s'éloigne pas
+  gps.x=x; gps.y=y; if(isFinite(c.heading)&&c.heading!==null&&c.speed>1) gps.hd=c.heading-90;   /* cap du GPS (0 = nord) → repère de la carte (0 = est) */
+  if(GPS_DRIVE.includes(screen)){   /* mode conducteur : la voiture est à la vraie position ; pendant le guidage, c'est la boucle loop() qui la place */
+    if(screen!=="nav"){ car={x,y,hd:gps.hd!=null?gps.hd:car.hd}; if(screen==="choose"&&(was!=="on"||wasZone!==gps.inZone)) render(); else if(screen!=="ask") draw(); }
+    return; }
   if(screen!=="walk") return;
   if(was!=="on"){ wview={dx:0,dy:0,ext:720}; }
   if(was!=="on"||wasZone!==gps.inZone||wasFar!==(gps.acc>50)) renderUI(); draw(); }
+const GPS_DRIVE=["ask","browse","choose","nav"], GPS_SCREENS=["walk",...GPS_DRIVE];
+/* Guidage réel : où en est-on sur l'itinéraire ? On cherche le point du trajet le plus proche de la position GPS, en priorité un peu
+   devant l'endroit où l'on était (pour ne pas « sauter » sur une portion plus lointaine qui repasse à côté). Renvoie {s, d}. */
+function projOnRoute(r,P,s0){ const p=r.path; let best=null, any=null;
+  for(let i=1;i<p.length;i++){ const a=p[i-1], b=p[i], dx=b.x-a.x, dy=b.y-a.y, l2=dx*dx+dy*dy; let t=l2>0?((P.x-a.x)*dx+(P.y-a.y)*dy)/l2:0; t=t<0?0:t>1?1:t;
+    const d=Math.hypot(P.x-a.x-dx*t,P.y-a.y-dy*t), sAt=a.d+(b.d-a.d)*t, c={s:sAt,d};
+    if(!any||d<any.d) any=c; if(b.d>=s0-60&&a.d<=s0+400&&(!best||d<best.d)) best=c; }
+  return best&&best.d<=Math.max(45,any.d+20)?best:any; }
+let wakeL=null;   /* garde l'écran allumé pendant le guidage */
+function gpsDrive(dt){ const P={x:gps.x,y:gps.y}, pr=projOnRoute(nav.r,P,nav.s), now=performance.now();
+  nav.off=pr.d>45&&(gps.acc||0)<45?(nav.off||0)+dt:0;
+  if(nav.off>4&&now-(nav.reAt||0)>8000){ nav.reAt=now; nav.off=0;   /* sorti de l'itinéraire depuis plus de 4 s : on recalcule depuis la vraie position */
+    const sp=spots.find(q=>q.id===nav.id)||nav.snapshot, r=route(P,sp,true);
+    if(r){ nav.r=r; nav.s=0; for(const key of [...nav.said]) if(/^[ab]\d+$|^near$/.test(key)) nav.said.delete(key); lastArrow=""; say("Nouvel itinéraire."); return; } }
+  if(pr.d<=45){ nav.s=Math.max(0,Math.min(nav.r.total,nav.s+(pr.s-nav.s)*Math.min(1,dt*3))); const p=posAt(nav.r,nav.s); let dh=p.hd-car.hd; while(dh>180) dh-=360; while(dh<-180) dh+=360; car={x:p.x,y:p.y,hd:car.hd+dh*Math.min(1,dt*5)}; }
+  else car={x:P.x,y:P.y,hd:gps.hd!=null?gps.hd:car.hd}; }
 function gpsErr(e){ if(e&&e.code===1){ gps.state="denied"; gpsStop(); if(screen==="walk") render(); } }   // autres erreurs (pas de signal) : on continue d'attendre
 function gpsStart(){ if(!GPS_ALLOWED||gps.state==="denied"||gps.watch!=null) return; if(gps.state==="off") gps.state="wait";
   try{ gps.watch=navigator.geolocation.watchPosition(gpsPos,gpsErr,{enableHighAccuracy:true,maximumAge:4000,timeout:30000}); }catch(e){ gps.state="denied"; } }
@@ -2114,7 +2134,7 @@ function viewNav(){
       h("button",{class:"small",type:"button",onclick:()=>say(speech())},"🔊 Répéter"),
       h("button",{class:"small",type:"button",onclick:quitNav},"Quitter")));
   nav.uiKey=uiKey();
-  return [h("div",{class:"layer top"},h("div",{class:"wrap side"},banner,better,alert,h("div",{class:"sim"},"Trajet simulé et accéléré pour la démo"))),
+  return [h("div",{class:"layer top"},h("div",{class:"wrap side"},banner,better,alert,(nav.gps?null:h("div",{class:"sim"},"Trajet simulé et accéléré pour la démo")))),
     h("div",{class:"layer bottom"},h("div",{class:"wrap side"},bar)),
     h("button",{class:"fab"+(prefs.voice?" on":""),type:"button","aria-label":prefs.voice?"Couper le guidage vocal":"Activer le guidage vocal",onclick:()=>{prefs.voice=!prefs.voice;if(!prefs.voice) hush();savePrefs();renderUI();}},prefs.voice?"🔊":"🔇")];
 }
@@ -2134,6 +2154,8 @@ function speech(){
   return `Votre place est dans ${r10(m.rem)} mètres, sur votre ${nav.r.side}, ${m.sp.street}.`;
 }
 function startNav(sp, isPlanB){
+  const live=gpsMode();   /* guidage avec la vraie position (site d'essai) ou simulé (démo) */
+  if(live){ if(gps.state!=="on"){ toast("Recherche de votre position…"); return; } if(!gps.inZone){ toast("Le guidage démarre dans la zone d'essai KRAP."); return; } car={x:gps.x,y:gps.y,hd:car.hd}; }
   const r=route(car,sp,true); if(!r){ toast("Itinéraire introuvable vers cette place."); return; }
   const prev=nav&&nav.id!==sp.id?nav.id:null;
   // place d'exemple réapparue (démo) : on la remet proprement à « libre » avant d'y aller
@@ -2141,7 +2163,8 @@ function startNav(sp, isPlanB){
   const nope=isPlanB&&nav&&nav.nope?nav.nope:new Set(); if(nav&&nav.id!==sp.id) nope.add(nav.id);   // on ne repropose pas la place qu'on vient de quitter
   const trip=isPlanB&&nav&&nav.trip?nav.trip:{count:0,at:-Infinity,mute:false};   // limites valables pour tout le trajet, Plan B compris
   nav={id:sp.id,r,s:0,arrived:false,snapshot:{...sp},inZone:false,said:new Set(),last:performance.now(),acc:0,reserved:isMineReserved(spots.find(x=>x.id===sp.id)),
-    known:new Set(candidates(sp.id).map(c=>c.id)),nope,trip,better:null};   // known : places déjà là au départ (seules les nouvelles sont proposées)
+    known:new Set(candidates(sp.id).map(c=>c.id)),nope,trip,better:null,gps:live,off:0,reAt:0};
+  if(live){ try{ if(navigator.wakeLock&&!wakeL) navigator.wakeLock.request("screen").then(l=>{ wakeL=l; }).catch(()=>{}); }catch(e){} }   // known : places déjà là au départ (seules les nouvelles sont proposées)
   try{ if(WS){ WS.cancel(); wsQueue=0; } }catch(e){}   // on coupe l'annonce en cours ; la voix de Claude, elle, remplace d'elle-même sa phrase
   if(!isPlanB||!vLock) vLock={eng:tts?"claude":"web",ok:false};
   nav.mood=frogMood(sp); nav.king=levelOf(lifePts())===3;   // la tête de grenouille du guidage reprend l'accessoire de la place choisie   // la voix choisie au départ guide tout le trajet (Plan B compris)
@@ -2161,12 +2184,16 @@ function loop(){
   const step=t=>{
     if(screen!=="nav"||!nav){ raf=null; return; }
     const dt=Math.min(0.1,Math.max(0,(t-nav.last)/1000)); nav.last=t;
+    if(nav.arrived&&nav.gps&&gps.x!=null) car={x:gps.x,y:gps.y,hd:car.hd};
     if(!nav.arrived){
+      if(nav.gps) gpsDrive(dt);
+      else {
       const nextStep=nav.r.steps.find(st=>st.d>nav.s+2); const near=nextStep?Math.abs(nextStep.d-nav.s):999;
       const v=Math.max(SIM_SPEED,nav.r.total/38)*(near<40?0.6:1)*(nav.r.total-nav.s<50?0.75:1);
       nav.s=Math.min(nav.r.total,nav.s+v*dt);
       const p=posAt(nav.r,nav.s); let dh=p.hd-car.hd; while(dh>180) dh-=360; while(dh<-180) dh+=360;
       car={x:p.x,y:p.y,hd:car.hd+dh*Math.min(1,dt*5)};
+      }
       nav.r.steps.forEach((st,i)=>{ const d=st.d-nav.s;
         if(d>110&&d<200&&st.d>230&&!nav.said.has("a"+i)){ nav.said.add("a"+i); say(`Dans 200 mètres, ${dirTxt(st.dir)}${onSt(st.street)}.`); }
         if(d>0&&d<55&&!nav.said.has("b"+i)){ nav.said.add("b"+i); say(`${st.dir==="right"?"Tournez à droite":"Tournez à gauche"}${onSt(st.street)}.`); } });
@@ -2177,7 +2204,7 @@ function loop(){
       if(nav.reserved&&sp&&!isMineReserved(sp)&&!nav.said.has("resx")){ nav.said.add("resx"); nav.reserved=false; strike(); toast("Réservation expirée : la place est de nouveau visible pour les autres."); say("Votre réservation a expiré. La place est de nouveau visible pour les autres conducteurs."); }
       if(sp&&!isMineReserved(sp)&&concurrence(sp)>=3&&!nav.said.has("conc")){ nav.said.add("conc"); say("Attention, au moins trois conducteurs visent cette place. Touchez Plan B pour une place plus calme."); }
       if(sp&&blockedForMe(sp)&&!nav.said.has("gone")){ nav.said.add("gone"); const rsv=isFree(sp); toast(rsv?"Un membre Premium vient de réserver cette place. Plan B…":"Cette place vient d'être prise. Plan B…"); say(rsv?"Un membre Premium vient de réserver cette place. Je cherche une autre place.":"Cette place vient d'être prise. Je cherche une autre place."); setTimeout(planB,900); }
-      if(nav.s>=nav.r.total-0.5){ nav.arrived=true; say(`Vous êtes arrivé. La place est sur votre ${nav.r.side}. Garez-vous, puis touchez Je suis garé.`); renderUI(); }
+      if(nav.gps?(nav.r.total-nav.s<12||(sp&&dist(car,sp)<18)):nav.s>=nav.r.total-0.5){ nav.arrived=true; say(`Vous êtes arrivé. La place est sur votre ${nav.r.side}. Garez-vous, puis touchez Je suis garé.`); renderUI(); }
       nav.chk=(nav.chk||0)+dt; if(nav.chk>1){ nav.chk=0; checkBetter(); }
       nav.acc+=dt; if(nav.acc>0.25){ nav.acc=0; updateNav(); }
     }
@@ -2220,8 +2247,8 @@ function planBCalm(){ const cur=nav.id; const alt=candidates(cur).find(x=>concur
 async function occupied(){ if(!nav) return; nav.said.add("gone"); const id=nav.id; write(id,{status:"taken",takenAt:Date.now(),heading:{[me||"moi"]:0},...relRes(spots.find(x=>x.id===id))}); say("Bien reçu, place occupée."); planB(); }
 async function parked(){
   if(!nav) return; const sp=spots.find(x=>x.id===nav.id)||nav.snapshot;
-  if(!nav.arrived){ const p=posAt(nav.r,nav.r.total); car={x:p.x,y:p.y,hd:p.hd}; }
-  const onSpot=nav.arrived;
+  if(!nav.arrived&&!nav.gps){ const p=posAt(nav.r,nav.r.total); car={x:p.x,y:p.y,hd:p.hd}; }   // démo : la voiture saute sur la place ; avec le vrai GPS elle reste où l'on est
+  const onSpot=nav.arrived||(nav.gps&&dist(car,sp)<40);
   write(nav.id,{status:"parked",parkedBy:me||"moi",parkedAt:Date.now(),heading:{[me||"moi"]:0},reservedBy:null,reservedUntil:0,availableAt:0});
   const lv0=levelOf(lifePts());
   const own=me&&sp.reporter&&sp.reporter===me;
@@ -2408,7 +2435,7 @@ function viewSettings(){
       p("KRAP garde le minimum d'informations, uniquement pour faire fonctionner l'appli."),
       h("div",{class:"sec"},"Sur ce téléphone"),
       p("Vos réglages, la position « 🏠 Chez moi », l'endroit où votre voiture est garée et une copie de vos lotus. Ces informations ne quittent pas le téléphone."),
-      GPS_ALLOWED?p("Votre position GPS, en mode piéton : elle sert seulement à vous situer sur la carte. Elle n'est ni enregistrée, ni envoyée."):null,
+      GPS_ALLOWED?p("Votre position GPS, en mode piéton et en mode conducteur : elle sert seulement à vous situer sur la carte et à vous guider. Elle n'est ni enregistrée, ni envoyée."):null,
       h("div",{class:"sec"},"Dans la base KRAP"),
       p("Vos lotus et leur historique, les places que vous signalez ou confirmez (position sur la carte, photo floutée, heure), et un identifiant anonyme. Jamais votre nom, votre adresse e-mail ni votre position GPS réelle."),
       h("div",{class:"sec"},"Envoyé à Claude (Anthropic)"),
@@ -2577,7 +2604,8 @@ function renderUI(){ applySat(); if(screen==="choose"){ const l=document.querySe
   try{ ui.replaceChildren(...(screen==="intro"?viewIntro():screen==="home"?viewHome():screen==="soon"?viewSoon():screen==="walk"?viewWalk():screen==="pro"?viewPro():screen==="ask"?viewAsk():screen==="browse"?viewBrowse():screen==="choose"?viewChoose():screen==="nav"?viewNav():screen==="points"?viewPoints():screen==="settings"?viewSettings():viewParked()).filter(Boolean)); }
   catch(e){ console.error(e); toast(`Oups, cet écran n'a pas pu s'afficher (${e&&e.message||e}). Réessayez ou revenez en arrière.`,6000); }   // jamais d'écran « figé » sans explication
 }
-function render(){ if(screen==="walk") gpsStart(); else gpsStop();   // le GPS ne tourne que lorsqu'on en a besoin (batterie)
+function render(){ if(GPS_SCREENS.includes(screen)) gpsStart(); else gpsStop();   // le GPS ne tourne que lorsqu'on en a besoin (batterie)
+  if(screen!=="nav"&&wakeL){ try{ wakeL.release(); }catch(e){} wakeL=null; }
   $("#stage").classList.toggle("dim",screen==="intro"||screen==="pro"||screen==="ask"||screen==="points"||screen==="settings"||screen==="home"||screen==="soon"); renderUI(); draw(); if(pendingParty.length&&screen!=="nav"&&screen!=="intro"){ const a=pendingParty; pendingParty=[]; setTimeout(()=>reprisesParty(a),500); } }
 let rz; window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(draw,120);});
 setInterval(()=>{ if(screen==="choose") renderUI(); },30000);
