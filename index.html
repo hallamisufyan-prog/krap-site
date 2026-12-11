@@ -1384,6 +1384,7 @@ function projOnRoute(r,P,s0){ const p=r.path; let best=null, any=null;
     if(!any||d<any.d) any=c; if(b.d>=s0-60&&a.d<=s0+400&&(!best||d<best.d)) best=c; }
   return best&&best.d<=Math.max(45,any.d+20)?best:any; }
 let wakeL=null;   /* garde l'écran allumé pendant le guidage */
+const PARK_NEAR=25;   /* vrai GPS : « Je suis garé » ne vaut pour la place visée que si l'on est à moins de 25 m d'elle */
 function gpsDrive(dt){ const P={x:gps.x,y:gps.y}, pr=projOnRoute(nav.r,P,nav.s), now=performance.now();
   /* Sortie d'itinéraire. Réglage du 11/12/2026 (essai réel : ~10 s de délai, trop long) : le seuil suit la précision du GPS
      (18 m au mieux, 45 m au pire) au lieu de 45 m fixes, il suffit de 1,5 s hors trajet au lieu de 4 s, et on peut recalculer
@@ -2254,8 +2255,11 @@ function planBCalm(){ const cur=nav.id; const alt=candidates(cur).find(x=>concur
 async function occupied(){ if(!nav) return; nav.said.add("gone"); const id=nav.id; write(id,{status:"taken",takenAt:Date.now(),heading:{[me||"moi"]:0},...relRes(spots.find(x=>x.id===id))}); say("Bien reçu, place occupée."); planB(); }
 async function parked(){
   if(!nav) return; const sp=spots.find(x=>x.id===nav.id)||nav.snapshot;
+  /* Vrai GPS : si l'on se gare ailleurs que sur la place visée (à plus de PARK_NEAR mètres), ce n'est pas elle qu'on a prise.
+     Elle reste donc sur la carte pour les autres, et on enregistre le stationnement là où l'on est vraiment (comme « J'ai trouvé une autre place »). */
+  if(nav.gps&&gps.x!=null){ car={x:gps.x,y:gps.y,hd:car.hd}; if(dist(car,sp)>PARK_NEAR){ foundOther(); return; } }
   if(!nav.arrived&&!nav.gps){ const p=posAt(nav.r,nav.r.total); car={x:p.x,y:p.y,hd:p.hd}; }   // démo : la voiture saute sur la place ; avec le vrai GPS elle reste où l'on est
-  const onSpot=nav.arrived||(nav.gps&&dist(car,sp)<40);
+  const onSpot=nav.gps?true:nav.arrived;
   write(nav.id,{status:"parked",parkedBy:me||"moi",parkedAt:Date.now(),heading:{[me||"moi"]:0},reservedBy:null,reservedUntil:0,availableAt:0});
   const lv0=levelOf(lifePts());
   const own=me&&sp.reporter&&sp.reporter===me;
