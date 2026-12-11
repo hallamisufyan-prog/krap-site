@@ -1385,11 +1385,18 @@ function projOnRoute(r,P,s0){ const p=r.path; let best=null, any=null;
   return best&&best.d<=Math.max(45,any.d+20)?best:any; }
 let wakeL=null;   /* garde l'écran allumé pendant le guidage */
 function gpsDrive(dt){ const P={x:gps.x,y:gps.y}, pr=projOnRoute(nav.r,P,nav.s), now=performance.now();
-  nav.off=pr.d>45&&(gps.acc||0)<45?(nav.off||0)+dt:0;
-  if(nav.off>4&&now-(nav.reAt||0)>8000){ nav.reAt=now; nav.off=0;   /* sorti de l'itinéraire depuis plus de 4 s : on recalcule depuis la vraie position */
+  /* Sortie d'itinéraire. Réglage du 11/12/2026 (essai réel : ~10 s de délai, trop long) : le seuil suit la précision du GPS
+     (18 m au mieux, 45 m au pire) au lieu de 45 m fixes, il suffit de 1,5 s hors trajet au lieu de 4 s, et on peut recalculer
+     toutes les 4 s au lieu de 8 s. À 30 km/h, cela donne environ 4 s entre le changement de rue et le nouvel itinéraire. */
+  const thr=Math.max(18,Math.min(45,(gps.acc||10)*1.6));
+  nav.off=pr.d>thr&&(gps.acc||0)<45?(nav.off||0)+dt:0;
+  if(nav.off>1.5&&now-(nav.reAt||0)>4000){ nav.reAt=now; nav.off=0;
     const sp=spots.find(q=>q.id===nav.id)||nav.snapshot, r=route(P,sp,true);
-    if(r){ nav.r=r; nav.s=0; for(const key of [...nav.said]) if(/^[ab]\d+$|^near$/.test(key)) nav.said.delete(key); lastArrow=""; say("Nouvel itinéraire."); return; } }
-  if(pr.d<=45){ nav.s=Math.max(0,Math.min(nav.r.total,nav.s+(pr.s-nav.s)*Math.min(1,dt*3))); const p=posAt(nav.r,nav.s); let dh=p.hd-car.hd; while(dh>180) dh-=360; while(dh<-180) dh+=360; car={x:p.x,y:p.y,hd:car.hd+dh*Math.min(1,dt*5)}; }
+    if(r){ nav.r=r; nav.s=0; for(const key of [...nav.said]) if(/^[ab]\d+$|^near$/.test(key)) nav.said.delete(key); lastArrow="";
+      const st=r.steps[0];   /* on annonce tout de suite la suite, sans attendre le prochain palier de distance */
+      say(st&&st.d<400?`Nouvel itinéraire. Dans ${r10(st.d)} mètres, ${dirTxt(st.dir)}${onSt(st.street)}.`:`Nouvel itinéraire. Continuez${onSt(r.firstStreet)}.`);
+      if(st&&st.d<230) nav.said.add("a0"); updateNav(); return; } }
+  if(pr.d<=thr){ nav.s=Math.max(0,Math.min(nav.r.total,nav.s+(pr.s-nav.s)*Math.min(1,dt*3))); const p=posAt(nav.r,nav.s); let dh=p.hd-car.hd; while(dh>180) dh-=360; while(dh<-180) dh+=360; car={x:p.x,y:p.y,hd:car.hd+dh*Math.min(1,dt*5)}; }
   else car={x:P.x,y:P.y,hd:gps.hd!=null?gps.hd:car.hd}; }
 function gpsErr(e){ if(e&&e.code===1){ gps.state="denied"; gpsStop(); if(screen==="walk") render(); } }   // autres erreurs (pas de signal) : on continue d'attendre
 function gpsStart(){ if(!GPS_ALLOWED||gps.state==="denied"||gps.watch!=null) return; if(gps.state==="off") gps.state="wait";
