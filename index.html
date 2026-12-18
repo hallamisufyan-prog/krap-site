@@ -445,6 +445,10 @@ button.tile:hover,button.lbl:hover{filter:brightness(.97)}
 <div class="toast" id="toast" hidden></div>
 <div class="lightbox" id="lightbox" hidden></div>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="firebase-krap.js"></script>
 <script src="mapdata.js"></script>
 <script src="addrdata.js"></script>
 <script>
@@ -454,6 +458,9 @@ button.tile:hover,button.lbl:hover{filter:brightness(.97)}
 const MAP=window.KRAP_MAP;
 const ROADS=MAP.roads.map((r,i)=>{ const pts=[]; for(let j=0;j<r.p.length;j+=2) pts.push([r.p[j],r.p[j+1]]); return {i,name:r.n>=0?MAP.names[r.n]:"",cls:r.c,ow:r.o===1,pts}; });   // cls 0 axe principal · 1 rue importante · 2 rue · 3 piétonne · ow = sens unique (dans l'ordre des points)
 const POIS=MAP.pois;
+/* SITE = KRAP tourne sur le site hébergé hors de Claude, relié à la base Firebase (voir outils-carte/firebase-krap.js).
+   Là, pas de floutage par Claude : l'envoi de photos est désactivé tant qu'un autre floutage n'existe pas. */
+const SITE=!!window.KRAP_SITE;
 /* Zone d'essai : MAP.zone = contour extérieur, MAP.ecu = l'Écusson (centre piéton, aucune voiture).
    On ne signale et on ne propose des places que dans la zone, hors Écusson ; l'Écusson reste une destination possible. */
 const inPoly=(a,x,y)=>{ let c=false; for(let i=0,j=a.length-2;i<a.length;j=i,i+=2){ if(((a[i+1]>y)!==(a[j+1]>y))&&(x<(a[j]-a[i])*(y-a[i+1])/(a[j+1]-a[i+1])+a[i])) c=!c; } return c; };
@@ -1599,13 +1606,13 @@ function viewWalk(){
             k2==="wait"&&sp.by==="walker"&&isFree(sp)?h("button",{class:"small wout",type:"button","aria-label":"Retirer ce signalement",onclick:()=>withdrawSpot(sp.id,"reporter")},"✕ Retirer"):null)); })):h("div",{class:"meta"},"Aucun signalement pour l'instant. Repérez une voiture qui s'en va et signalez la place !")];
   } else if(!wdraft){
     body=[h("div",{style:"display:flex;align-items:center;gap:10px"},(()=>{ const l=LOGO(); l.style.width="44px"; l.style.height="44px"; return l; })(),h("h2",{style:"flex:1;min-width:0"},h("span",{style:"display:inline-block"},"Une voiture s'en va ?")," ",h("span",{style:"display:inline-block"},"Une place libre ?"))),
-      h("div",{class:"sub"},`Dans la rue ou de votre balcon, signalez la place libre. Vous gagnez +${PTS_WALK} 🪷 quand un conducteur KRAP s'y gare, et +${PTS_PHOTO} de plus avec une photo.`),
-      h("label",{class:"go full cam",for:"wphoto0",role:"button",onclick:markPhoto},CAM(26)," Prendre la place en photo",
+      h("div",{class:"sub"},`Dans la rue ou de votre balcon, signalez la place libre. Vous gagnez +${PTS_WALK} 🪷 quand un conducteur KRAP s'y gare${SITE?".":`, et +${PTS_PHOTO} de plus avec une photo.`}`),
+      SITE?null:h("label",{class:"go full cam",for:"wphoto0",role:"button",onclick:markPhoto},CAM(26)," Prendre la place en photo",
         h("input",{type:"file",id:"wphoto0",accept:"image/*",capture:"environment",class:"hiddenfile",onchange:e=>{ const f=e.target.files[0]; if(!f){ clearPhoto(); return; } startReport(); handlePhoto(f); }})),
       // galerie : prendre la photo avec l'appareil photo du téléphone, puis la choisir ici (ne recharge pas la page)
-      h("label",{class:"go full ghost"+(photoLost?" hl":""),for:"wphotoG",role:"button"},GAL(24)," Choisir dans la galerie",
+      SITE?null:h("label",{class:"go full ghost"+(photoLost?" hl":""),for:"wphotoG",role:"button"},GAL(24)," Choisir dans la galerie",
         h("input",{type:"file",id:"wphotoG",accept:"image/*",class:"hiddenfile",onchange:e=>{ const f=e.target.files[0]; if(!f) return; startReport(); handlePhoto(f); }})),
-      h("button",{class:"go full ghost",type:"button",onclick:startReport},"Signaler sans photo"),
+      h("button",{class:"go full ghost",type:"button",onclick:startReport},SITE?"Signaler une place":"Signaler sans photo"),
       !gpsMode()?h("button",{class:"go full ghost",type:"button",onclick:()=>{moving=!moving;renderUI();}},moving?"Touchez la carte là où vous êtes…":[GPS(24)," Me déplacer (simulation GPS)"])
         :gps.state!=="on"?h("div",{class:"note"},GPS(18)," Recherche de votre position…")
         :!gps.inZone?h("div",{class:"note"},"Vous êtes hors de la zone d'essai KRAP : pas de signalement possible ici.")
@@ -1617,13 +1624,13 @@ function viewWalk(){
   } else {
     const d=wdraft;
     body=[h("h2",{},"Signaler une place"),
-      h("label",{class:"wstep photo"+(d.photo?" done":""),for:"wphoto"},h("span",{class:"wn"},"1"),
+      SITE?null:h("label",{class:"wstep photo"+(d.photo?" done":""),for:"wphoto"},h("span",{class:"wn"},"1"),
         d.photo?h("img",{src:d.photo,alt:"Aperçu de la photo",class:"wprev"}):null,
         h("div",{style:"flex:1"},h("b",{},d.photo?"Photo ajoutée":[CAM(20)," Prendre la place en photo"]),h("div",{class:"meta"},d.photo?"Touchez pour la changer. Les conducteurs la verront.":"Elle montre la place et sa taille aux conducteurs.")),
         h("input",{type:"file",id:"wphoto",accept:"image/*",capture:"environment",onchange:e=>handlePhoto(e.target.files[0])})),
-      blurPanel(d),
-      h("div",{class:"wstep"+(d.x!=null?" done":"")},h("span",{class:"wn"},"2"),h("div",{},h("b",{},"Où est la place ?"),h("div",{class:"meta"},d.x!=null?`${d.n} ${d.street} · touchez la carte pour corriger`:`Touchez la carte à l'endroit exact, à moins de ${reachTxt()} de vous.`))),
-      h("div",{class:"wstep"},h("span",{class:"wn"},"3"),h("div",{style:"flex:1;display:flex;flex-direction:column;gap:8px"},h("b",{},"Type de place"),
+      SITE?null:blurPanel(d),
+      h("div",{class:"wstep"+(d.x!=null?" done":"")},h("span",{class:"wn"},SITE?"1":"2"),h("div",{},h("b",{},"Où est la place ?"),h("div",{class:"meta"},d.x!=null?`${d.n} ${d.street} · touchez la carte pour corriger`:`Touchez la carte à l'endroit exact, à moins de ${reachTxt()} de vous.`))),
+      h("div",{class:"wstep"},h("span",{class:"wn"},SITE?"2":"3"),h("div",{style:"flex:1;display:flex;flex-direction:column;gap:8px"},h("b",{},"Type de place"),
         h("div",{class:"seg2"},...[["free","Gratuite"],["paid","Payante"]].map(([v,l])=>h("button",{type:"button",class:d.kind===v?"on":"",onclick:()=>{d.kind=v;renderUI();}},l))),
         d.kind==="paid"?h("input",{type:"number",id:"wprice",class:"winput",min:"0",max:"20",step:"0.1",inputmode:"decimal",placeholder:"Tarif en €/h (facultatif)",value:d.price,oninput:e=>d.price=e.target.value}):null,
         h("div",{class:"meta"},"Précisions (2 au plus, facultatif)"),
@@ -2451,8 +2458,10 @@ function viewSettings(){
       GPS_ALLOWED?p("Votre position GPS, en mode piéton et en mode conducteur : elle sert seulement à vous situer sur la carte et à vous guider. Elle n'est ni enregistrée, ni envoyée."):null,
       h("div",{class:"sec"},"Dans la base KRAP"),
       p("Vos lotus et leur historique, les places que vous signalez ou confirmez (position sur la carte, photo floutée, heure), et un identifiant anonyme. Jamais votre nom, votre adresse e-mail ni votre position GPS réelle."),
-      h("div",{class:"sec"},"Envoyé à Claude (Anthropic)"),
-      p("Les photos de places, uniquement pour repérer et flouter les plaques d'immatriculation et les visages. La photo d'origine n'est jamais publiée : seule la version floutée l'est."),
+      SITE?p("Ces informations sont hébergées par Google (service Firebase), sur des serveurs situés à Paris."):null,
+      h("div",{class:"sec"},SITE?"Photos":"Envoyé à Claude (Anthropic)"),
+      SITE?p("L'envoi de photos est désactivé pour l'instant : aucune photo n'est prise, envoyée ni conservée.")
+        :p("Les photos de places, uniquement pour repérer et flouter les plaques d'immatriculation et les visages. La photo d'origine n'est jamais publiée : seule la version floutée l'est."),
       h("div",{class:"sec"},"Durée de conservation"),
       p("Une place signalée n'est plus visible après 10 à 60 min selon l'heure. Vos lotus sont conservés tant que vous utilisez KRAP."),
       h("div",{class:"sec"},"Vos droits (RGPD)"),
