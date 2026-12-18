@@ -462,6 +462,10 @@ const POIS=MAP.pois;
 /* SITE = KRAP tourne sur le site hébergé hors de Claude, relié à la base Firebase (voir outils-carte/firebase-krap.js).
    Là, pas de floutage par Claude : l'envoi de photos est désactivé tant qu'un autre floutage n'existe pas. */
 const SITE=!!window.KRAP_SITE;
+/* Version test (site) : les commerçants ne sont pas encore là. Mode commerçant en « Bientôt », coupons et commerces masqués,
+   les lotus restent comptés. L'artifact garde la démonstration complète (utile pour présenter KRAP à un commerçant). */
+const SHOPS_SOON=SITE;
+const SOON_MSG="Vos lotus sont conservés et seront convertibles à l'arrivée des premiers commerçants.";
 /* Zone d'essai : MAP.zone = contour extérieur, MAP.ecu = l'Écusson (centre piéton, aucune voiture).
    On ne signale et on ne propose des places que dans la zone, hors Écusson ; l'Écusson reste une destination possible. */
 const inPoly=(a,x,y)=>{ let c=false; for(let i=0,j=a.length-2;i<a.length;j=i,i+=2){ if(((a[i+1]>y)!==(a[j+1]>y))&&(x<(a[j]-a[i])*(y-a[i+1])/(a[j+1]-a[i+1])+a[i])) c=!c; } return c; };
@@ -784,7 +788,7 @@ const walkMin=d=>Math.max(1,Math.round(d/WALK));
 /* Commerces classés autour du piéton (sa position) ou autour de la voiture garée, selon d'où l'on vient. */
 const shopRef=()=>{ const w=prevScreen==="walk"||!parkPos; return {pos:w?walker:parkPos,near:w?"de vous":"de votre voiture",sec:w?"Autour de vous":`Autour de votre voiture${parkPos.street?" · "+parkPos.street:""}`}; };
 let parkPos=null; try{ parkPos=JSON.parse(localStorage.getItem("krap.park2")||"null"); }catch(e){}
-const nearShops=(pos,r=NEAR_R)=>pos?SHOPS.map(sh=>({...sh,d:dist(sh,pos)})).filter(sh=>sh.d<=r).sort((a,b)=>a.d-b.d):[];
+const nearShops=(pos,r=NEAR_R)=>pos&&!SHOPS_SOON?SHOPS.map(sh=>({...sh,d:dist(sh,pos)})).filter(sh=>sh.d<=r).sort((a,b)=>a.d-b.d):[];
 const bestReward=(sh,bal)=>{ const ok=sh.rewards.filter(r=>r.cost<=bal); return ok.length?ok[ok.length-1]:sh.rewards[0]; };
 const COUPON_DAYS=30;
 let pview="main", pSel=null, pMode="all";   // pMode : récapitulatif affiché (all | driver | walker)   // main | shops | confirm | coupon
@@ -1067,7 +1071,8 @@ let introStep=0;
 const INTRO=[
   {m:"far",t:"En voiture ou à pied",d:"En voiture, KRAP vous guide vers une place libre. À pied ou de votre fenêtre, vous signalez les places qui se libèrent. Dans les deux cas, vous êtes récompensé."},
   {m:"mid",t:"Chaque place compte",d:`Garez-vous sur une place signalée : +${PTS_PARK} 🪷. Signalez une place qu'un conducteur reprend : jusqu'à +${PTS_WALK+PTS_PHOTO} 🪷.`},
-  {lvl:3,t:"Gagnez des réductions",d:"Vos lotus deviennent des coupons chez les commerçants du quartier. Têtard aujourd'hui, roi de la mare demain !"}];
+  SHOPS_SOON?{lvl:3,t:"Vos lotus sont conservés",d:"Ils seront convertibles à l'arrivée des premiers commerçants du quartier. Têtard aujourd'hui, roi de la mare demain !"}
+    :{lvl:3,t:"Gagnez des réductions",d:"Vos lotus deviennent des coupons chez les commerçants du quartier. Têtard aujourd'hui, roi de la mare demain !"}];
 function endIntro(){ try{ localStorage.setItem("krap.intro","1"); }catch(e){} introStep=0; screen="home"; render(); }
 function viewIntro(){ const st=INTRO[introStep], last=introStep===INTRO.length-1;
   const ill=st.lvl!=null?levelIcon(st.lvl,120):s("svg",{viewBox:"-2 -4 88 84",width:140,height:130,"aria-hidden":"true"},...frogScene(st.m));
@@ -1966,7 +1971,7 @@ const currentList=()=>query.trim()?suggestions(query):QUICK;
 const MODES=[
   {id:"driver",ic:"🚗",title:"Mode conducteur",desc:"Trouver une place libre près de ma destination et m'y laisser guider.",ready:true},
   {id:"walker",ic:"🚶",title:"Mode piéton",desc:"Dans la rue ou de ma fenêtre, signaler les places qui se libèrent et gagner des lotus.",ready:true},
-  {id:"pro",ic:"🏪",title:"Mode commerçant",desc:"Valider les coupons des clients KRAP, publier des offres flash et suivre ce qui est reversé à KRAP.",ready:true,soon:["Scanner les QR codes des coupons","Publier des offres flash","Statistiques des clients venus via KRAP"]},
+  {id:"pro",ic:"🏪",title:"Mode commerçant",desc:SHOPS_SOON?"Les premiers commerçants du quartier arrivent bientôt.":"Valider les coupons des clients KRAP, publier des offres flash et suivre ce qui est reversé à KRAP.",ready:!SHOPS_SOON,note:SOON_MSG,soon:["Des réductions chez les commerçants du quartier","Vos lotus convertis en coupons","Des offres près de votre voiture"]},
 ];
 function pickMode(m){
   if(m.ready&&m.id==="walker"){ screen="walk"; wtab="report"; wdraft=null; moving=false; WSHEET.h=null; render(); return; }   // on entre dans le mode : panneau du bas remonté
@@ -1989,8 +1994,9 @@ function viewHome(){
 function viewSoon(){
   const m=MODES.find(x=>x.id===soonMode)||MODES[1];
   return [h("div",{class:"ask"},h("div",{class:"askcard"},
-    h("div",{class:"hello"},h("span",{class:"mic big"},m.ic),h("div",{style:"flex:1;min-width:0"},h("h1",{},m.title),h("p",{},"En cours de construction"))),
+    h("div",{class:"hello"},h("span",{class:"mic big"},m.id==="pro"?shopFrogIcon(42):m.ic),h("div",{style:"flex:1;min-width:0"},h("h1",{},m.title),h("p",{},m.id==="pro"?"Bientôt":"En cours de construction"))),
     h("div",{class:"sub"},m.desc),
+    m.note?h("div",{class:"note"},m.note):null,
     h("div",{class:"sec"},"Ce qui arrive"),
     h("div",{class:"hist"},...m.soon.map(t=>h("div",{},h("span",{},t),h("span",{},"✓")))),
     h("button",{class:"go full",type:"button",onclick:()=>{screen="home";render();}},"Revenir au choix du mode"),
@@ -2393,6 +2399,7 @@ function leaveBlock(o={}){
 }
 function openConvert(sh,rw){ prevScreen=screen; pSel={shop:sh.id,cost:rw.cost,label:rw.label}; pview="confirm"; screen="points"; render(); }
 function nearBlock(){
+  if(SHOPS_SOON) return null;
   const allNear=nearShops(parkPos); const ns=allNear.sort((a,b)=>(shopCfg(b.id).boost?1:0)-(shopCfg(a.id).boost?1:0)||a.d-b.d).slice(0,NEAR_MAX); const bal=totalPts();
   if(!ns.length) return h("div",{class:"note"},"Aucun commerce à moins de 300 m de votre voiture.");
   return h("div",{class:"near"},
@@ -2501,7 +2508,7 @@ function viewSettings(){
       p("Application hébergée sur claude.ai, service d'Anthropic, PBC (États-Unis)."),
       h("div",{class:"sec"},"Propriété intellectuelle"),
       p("Le nom KRAP, son logo et ses grenouilles appartiennent à l'éditeur. Les données de la carte appartiennent aux contributeurs OpenStreetMap (voir Crédits)."),
-      h("div",{class:"note"},"Version de démonstration. Les commerces affichés sont réels mais ne sont pas partenaires de KRAP : réductions et coupons sont fictifs.")];
+      h("div",{class:"note"},SHOPS_SOON?"Version de test. Aucun commerce ne participe encore à KRAP. "+SOON_MSG:"Version de démonstration. Les commerces affichés sont réels mais ne sont pas partenaires de KRAP : réductions et coupons sont fictifs.")];
   } else if(sview==="cgu"){
     body=[head([SICO("scroll",30)," Conditions d'utilisation"],true),
       h("div",{class:"sec"},"Les lotus 🪷"),
@@ -2513,7 +2520,7 @@ function viewSettings(){
       h("div",{class:"sec"},"Photos"),
       p("Photographiez la place, pas les personnes. Les plaques et les visages sont floutés automatiquement, mais vérifiez avant de publier."),
       h("div",{class:"sec"},"Réductions et coupons"),
-      p("Pendant la démonstration, les réductions sont fictives et les commerces ne sont pas partenaires de KRAP."),
+      p(SHOPS_SOON?"Aucun commerce ne participe encore à KRAP : il n'y a pas de réduction ni de coupon pendant la version de test. "+SOON_MSG:"Pendant la démonstration, les réductions sont fictives et les commerces ne sont pas partenaires de KRAP."),
       h("div",{class:"sec"},"Abus"),
       p("Les signalements répétés de places déjà prises ou les annonces de départ annulées peuvent entraîner une suspension temporaire.")];
   } else {
@@ -2556,6 +2563,7 @@ function viewPoints(){
     h("h2",{class:"pts-title",style:"flex:1"},title),h("button",{class:"round",type:"button","aria-label":"Fermer",onclick:close},"✕"));
   const bal=totalPts();
   let body;
+  if(SHOPS_SOON) pview="main";
   if(pview==="shops"){
     body=[head("Utiliser mes lotus",back("main")),
       h("div",{class:"gain"},h("span",{class:"plus num"},String(bal)),h("div",{},h("b",{},"lotus disponibles"),h("div",{class:"meta"},"Choisissez une réduction chez un commerce du quartier (offres fictives pour la démo)."))),
@@ -2611,14 +2619,14 @@ function viewPoints(){
           h("small",{},(()=>{ const mr=myReports(), parts=[]; if(ev.length) parts.push([CAR(14),` ${ev.length} place${ev.length>1?"s":""} prise${ev.length>1?"s":""}`]);
             if(mr.length){ const ok=mr.filter(sp=>statusOf(sp)[0]==="ok").length; parts.push([PED(14),` ${mr.length} signalée${mr.length>1?"s":""}, ${ok} reprise${ok>1?"s":""} (${Math.round(ok/mr.length*100)} % de réussite)`]); }
             return parts.length?parts.flatMap((x,i)=>i?[" · ",x]:[x]).flat():"Garez-vous ou signalez une place pour gagner vos premières fleurs"; })()))),
-      spent?h("div",{class:"meta num",style:"text-align:center"},`${spent} 🪷 déjà utilisés en coupons`):null,
-      h("button",{class:"go full usebtn",type:"button",onclick:back("shops")},"Utiliser mes lotus"),
-      act.length?h("div",{},h("div",{class:"sec",style:"margin-bottom:8px"},"Mes coupons"),h("div",{class:"cplist"},...act.map(c=>h("button",{class:"cpitem",type:"button",onclick:()=>{ pSel=c.id; pview="coupon"; renderUI(); }},
+      spent&&!SHOPS_SOON?h("div",{class:"meta num",style:"text-align:center"},`${spent} 🪷 déjà utilisés en coupons`):null,
+      SHOPS_SOON?h("div",{class:"note",style:"text-align:center"},SOON_MSG):h("button",{class:"go full usebtn",type:"button",onclick:back("shops")},"Utiliser mes lotus"),
+      act.length&&!SHOPS_SOON?h("div",{},h("div",{class:"sec",style:"margin-bottom:8px"},"Mes coupons"),h("div",{class:"cplist"},...act.map(c=>h("button",{class:"cpitem",type:"button",onclick:()=>{ pSel=c.id; pview="coupon"; renderUI(); }},
         h("span",{style:"display:grid"},TAG(30)),h("span",{style:"flex:1"},h("b",{},`${c.label}`),h("small",{},`${c.shopName} · jusqu'au ${new Date(c.expiresAt).toLocaleDateString("fr-FR",{day:"numeric",month:"short"})}`)),h("span",{class:"meta"},"Voir le QR ›"))))):null,
       h("div",{class:"sec",style:"margin-bottom:-4px"},"Récapitulatif"),
       h("div",{class:"wtabs"},...[["all","Tout"],["driver",[CAR(16)," En voiture"]],["walker",[PED(16)," À pied"]]].map(([id,l])=>h("button",{type:"button",class:pMode===id?"on":"",onclick:()=>{ pMode=id; renderUI(); }},l))),
       modeRecap(pMode,sum,week0,month0,tile),
-      h("div",{class:"note"},CAR(14),` Vous vous garez sur une place signalée : +${PTS_PARK} 🪷. `,PED(14),` Un conducteur reprend une place que vous avez signalée à pied : +${PTS_WALK} 🪷, et +${PTS_PHOTO} de plus avec une photo. `,PED(14),` Une place que vous avez confirmée est reprise : +${PTS_CONFIRM} 🪷. `,CAR(14),` Un conducteur reprend la place dont vous avez annoncé le départ : +${PTS_DEPART} 🪷. Maximum ${DAILY_CAP} 🪷 par jour au total. 100 🪷 = 5 % de réduction chez les commerces du quartier (démo).`),
+      h("div",{class:"note"},CAR(14),` Vous vous garez sur une place signalée : +${PTS_PARK} 🪷. `,PED(14),` Un conducteur reprend une place que vous avez signalée à pied : +${PTS_WALK} 🪷, et +${PTS_PHOTO} de plus avec une photo. `,PED(14),` Une place que vous avez confirmée est reprise : +${PTS_CONFIRM} 🪷. `,CAR(14),` Un conducteur reprend la place dont vous avez annoncé le départ : +${PTS_DEPART} 🪷. Maximum ${DAILY_CAP} 🪷 par jour au total.${SHOPS_SOON?"":" 100 🪷 = 5 % de réduction chez les commerces du quartier (démo)."}`),
       fav.length&&pMode!=="walker"?h("div",{},h("div",{class:"sec",style:"margin-bottom:6px"},"Vos rues les plus fréquentes"),h("div",{class:"hist"},...fav.map(([st,n])=>h("div",{},h("span",{},st),h("span",{class:"num"},`${n} place${n>1?"s":""} · +${n*PTS_PARK} 🪷`))))):null,
       h("div",{},h("div",{class:"sec",style:"margin-bottom:6px"},"Historique"),
         groups.length?h("div",{class:"hist"},...groups.flatMap(g=>{ const tot=g.items.reduce((a,e)=>a+(e.pts||0),0); return [h("div",{class:"day"},h("span",{},dayLabel(g.t)),h("span",{class:"num"},`${sgn(tot)} 🪷`)),
