@@ -1384,6 +1384,11 @@ const GPS_ALLOWED=(()=>{ try{ if(!("geolocation" in navigator)||/[?&]sim\b/.test
 let gps={state:"off",acc:null,inZone:true,watch:null,pin:false};   // state : off | wait (on cherche) | on | denied (refusé → simulation)
 const gpsMode=()=>GPS_ALLOWED&&gps.state!=="denied";   // la vraie position commande (ou va commander) le mode piéton
 const reach=()=>gpsMode()?REACH_REAL:REACH_DEMO;
+/* Sur le site, la base est PARTAGÉE entre tous : sans vraie position (refusée, absente ou « ?sim »), on peut regarder la carte
+   mais ni signaler, ni confirmer, ni être guidé — sinon une position simulée fabriquerait de fausses places pour tout le monde.
+   (Dans l'artifact et en « ?demo », rien n'est partagé avec de vrais conducteurs : la simulation reste libre.) */
+const needGps=()=>SITE&&!gpsMode();
+const NEED_GPS_MSG="Autorisez l'accès à votre position pour participer.";
 const reachTxt=()=>{ const r=reach(); return r>=1000?(r/1000).toLocaleString("fr-FR",{maximumFractionDigits:1})+" km":r+" m"; };
 function gpsPos(pos){ const c=pos.coords, x=80614.58*(c.longitude-3.868), y=-110574*(c.latitude-43.59875), was=gps.state, wasZone=gps.inZone, wasFar=(gps.acc||0)>50;
   gps.state="on"; gps.acc=c.accuracy; gps.inZone=!ZONE||inPoly(ZONE,x,y);
@@ -1471,6 +1476,7 @@ function startReport(){ wdraft={x:null,y:null,kind:"free",price:"",tags:[],photo
 map.addEventListener("click",e=>{
   if(screen!=="walk") return;
   if(performance.now()-dragAt<400) return;   // on vient de faire glisser la carte : ce n'est pas un toucher
+  if(needGps()&&!moving){ toast(NEED_GPS_MSG); return; }
   if(gpsMode()&&gps.state!=="on"){ toast("Recherche de votre position…"); return; }
   if(gpsMode()&&!gps.inZone){ toast("Vous êtes hors de la zone d'essai KRAP."); return; }
   const pt=map.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const p=pt.matrixTransform(map.getScreenCTM().inverse());
@@ -1555,6 +1561,7 @@ async function publishReport(){
   const d=wdraft; if(!d||d.x==null) return;
   const lastHour=myReports().filter(sp=>Date.now()-(sp.reportedAt||0)<3600000).length;
   if(lastHour>=HOURLY_MAX){ toast(`Limite de ${HOURLY_MAX} signalements par heure atteinte. Merci pour votre aide !`); return; }
+  if(needGps()){ toast(NEED_GPS_MSG); return; }
   if(badReports()>=BAD_MAX){ toast(`Signalements suspendus 24 h : ${BAD_MAX} de vos places étaient déjà prises à l'arrivée d'un conducteur.`,4500); return; }
   if(myReports().filter(sp=>dayKey(sp.reportedAt||0)===dayKey(Date.now())).length>=DAILY_REPORTS){ toast(`Limite de ${DAILY_REPORTS} signalements par jour atteinte. Merci pour votre aide !`); return; }
   const now=Date.now(), price=parseFloat(String(d.price).replace(",","."));
@@ -1630,7 +1637,7 @@ function viewWalk(){
         :gps.state!=="on"?h("div",{class:"note"},GPS(18)," Recherche de votre position…")
         :!gps.inZone?h("div",{class:"note"},"Vous êtes hors de la zone d'essai KRAP : pas de signalement possible ici.")
         :gps.acc>50?h("div",{class:"note"},GPS(18),` Position imprécise (± ${Math.round(gps.acc)} m). Rapprochez-vous d'une fenêtre ou sortez.`):null,
-      GPS_ALLOWED&&gps.state==="denied"?h("div",{class:"note"},"Position refusée : autorisez-la dans les réglages du navigateur pour utiliser le GPS. En attendant, la position est simulée."):null,
+      GPS_ALLOWED&&gps.state==="denied"?h("div",{class:"note"},SITE?"Position refusée : autorisez-la dans les réglages du navigateur pour signaler des places. En attendant, vous pouvez regarder la carte.":"Position refusée : autorisez-la dans les réglages du navigateur pour utiliser le GPS. En attendant, la position est simulée."):null,
       homeRow(),
       h("div",{class:"meta"},`${pend} signalement${pend>1?"s":""} en attente · ${won} repris par un conducteur`),
       badReports()?h("div",{class:"note"},`⚠️ ${badReports()} de vos places étaient déjà prises à l'arrivée d'un conducteur (24 dernières heures). À ${BAD_MAX}, vos signalements sont suspendus 24 h. Ne signalez que des places vraiment libres.`):null];
@@ -2185,6 +2192,7 @@ function speech(){
   return `Votre place est dans ${r10(m.rem)} mètres, sur votre ${nav.r.side}, ${m.sp.street}.`;
 }
 function startNav(sp, isPlanB){
+  if(needGps()){ toast(NEED_GPS_MSG); return; }
   const live=gpsMode();   /* guidage avec la vraie position (site d'essai) ou simulé (démo) */
   if(live){ if(gps.state!=="on"){ toast("Recherche de votre position…"); return; } if(!gps.inZone){ toast("Le guidage démarre dans la zone d'essai KRAP."); return; } car={x:gps.x,y:gps.y,hd:car.hd}; }
   const r=route(car,sp,true); if(!r){ toast("Itinéraire introuvable vers cette place."); return; }
@@ -2354,6 +2362,7 @@ function homeParkCard(){
 const leaveStrikes=()=>(wallet.leaveStrikes||[]).filter(t=>Date.now()-t<86400000);
 async function announceLeave(min){
   if(!parkPos||!parkPos.spot) return;
+  if(needGps()){ toast(NEED_GPS_MSG); return; }
   if(leaveStrikes().length>=LEAVE_MAX){ toast(`Annonces de départ suspendues 24 h : ${LEAVE_MAX} annonces annulées alors que des conducteurs comptaient dessus.`,4500); return; }
   const now=Date.now(), at=now+min*60000, id="d"+now.toString(36)+Math.random().toString(36).slice(2,6), sp=parkPos.spot;
   const data={x:Math.round(parkPos.x),y:Math.round(parkPos.y),street:sp.street,n:sp.n,kind:sp.kind,price:sp.price,maxStay:sp.maxStay,status:"free",reporter:me||"moi",reportedAt:now,confirmedAt:now,availableAt:min?at:0,confirms:0,heading:{},by:"depart"};
